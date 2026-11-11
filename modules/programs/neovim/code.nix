@@ -1,12 +1,8 @@
 # chimera.nvf.code editing aids: mini ai/surround/pairs, guess-indent,
 # ts-comments, NVF-managed debugger wiring.
-{...}: {
+{
   chimera.nvf.code = {
-    homeManager = {
-      pkgs,
-      lib,
-      ...
-    }: {
+    homeManager = {pkgs, ...}: {
       programs.nvf.settings.vim = {
         mini = {
           surround.enable = true;
