@@ -7,8 +7,8 @@
       version = "5.3.0";
 
       src = pkgs.fetchurl {
-        url = "https://cdn.builder.blender.org/download/daily/blender-5.3.0-candidate+v53.f78a5e153839-linux.x86_64-release.tar.xz";
-        hash = "sha256-A/WWv+bw3kAa+vQd45SDfOgtBZIQzah6Bec9BZ5eOvw=";
+        url = "https://mirror.freedif.org/blender/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz";
+        hash = "sha256-2suCZBl6P3/aYAEoWlpQb8l+6UOIEmHCw71jyILyLgU=";
       };
 
       buildInputs = [pkgs.makeWrapper];
