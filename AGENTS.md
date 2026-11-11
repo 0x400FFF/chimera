@@ -55,7 +55,9 @@ All builds happen on the **host** (`overlord`); the VM only receives the built s
   flake parser rejects a `let`, import, or other thunk there.
 - These are **never** substituted — they always compile on the host, don't go bug-hunting:
   `burpsuite` (fhsenv + 700 MB jar), `metasploit-framework`, `rustscan`,
-  `rizin.withPlugins [rz-ghidra]` (our override, base `rizin` *is* cached), `neovim`,
+  `rizin.withPlugins [rz-ghidra]` (our override, base `rizin` *is* cached), `neovim`
+  (`neovim-nightly-overlay.packages.<system>.default` — a 0.13-dev build from source, needed for
+  native multicursor; the nix-community cache does not carry the pinned overlay rev),
   `firefox-esr` (only the policy wrapper; `firefox-unwrapped` is cached), the `dev` outputs of
   `xwayland`/`xwayland-satellite`, `initrd-linux`, plus config-dependent outputs (`dbus-1` session
   files, `fontconfig`, `systemd-hwdb`, `nftables-rules`, `nixos-tmpfiles.d`, home-manager files).

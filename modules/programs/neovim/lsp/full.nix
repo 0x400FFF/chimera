@@ -22,7 +22,7 @@
           typescript.enable = true;
           html.enable = true;
           css.enable = true;
-          clang.enable = true; # covers both C and C++ via clangd — was hand-registered as `clangd` in lsp-attach.lua
+          clang.enable = true; # covers both C and C++ via clangd
         };
 
         lsp.servers = {
