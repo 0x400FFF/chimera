@@ -6,10 +6,20 @@ framework/library for NixOS, nix-Darwin and home-manager.
 - Source: https://den.denful.dev
 - Repo: https://github.com/denful/den
 - Docs pages are indexed at the end of this file.
-- Snapshot date: 2026-10-21, taken from the pinned inputs this repo actually evaluates:
-  `github:vic/den` @ `6e5e4138` (2026-10-15) and `github:vic/import-tree` @ `eb1b52e`
-  (2026-09-03). Den is pre-1.0 ("HeadsUp" / bleeding-edge) — verify API details against the
-  live docs before relying on internals.
+- Snapshot date: 2026-11-16, targeting release **v0.20.0**: `github:vic/den` (upstream
+  `denful/den`) @ `9bdfbc2` (2026-11-13). This repo's `flake.lock` is on that rev, so the v0.20.0
+  mechanisms below — `receiver` / `admits` / `include.at`, origin-matched excludes,
+  class-module-only descendant fan-out, and the #694 transition defaults — are **live here**.
+  `github:vic/import-tree` is unchanged at `eb1b52e` (2026-09-03). Den is pre-1.0 ("HeadsUp" /
+  bleeding-edge) — verify API details against the versioned docs before relying on internals.
+- ⚠️ **The #694 transition default is active and noisy.** Any `nixos` / `darwin` / `os` written on
+  a *user* aspect (in this repo: `oxce5`'s user-role aspects, e.g. `chimera/wayland/niri`,
+  `chimera/tailscale`, `chimera/flatpak`) still reaches `overlord`/`machina-mori`, but den prints
+  one `evaluation warning` per host and class listing every entry that arrives only that way,
+  until that content is granted explicitly (`user-aspects` on the host, `provides.to-hosts` via
+  `mutual-provider`, `receiver = host`, `include.at host`) or
+  `den.migrations.user-host-content.acknowledged = true` turns the defaults off and leaves the
+  content with the user (§3, §5, §7).
 - ⚠️ **Fork note.** Upstream is `denful/den`, but every Den template (and this repo) pins
   **`vic/den` + `vic/import-tree`**. `denful/import-tree` is stale — the npins section of the
   upstream `from-zero-to-den` guide still prints it while the template's `npins/sources.json`
@@ -89,6 +99,16 @@ den.aspects.desktop.includes = [ den.aspects.bluetooth ];
 
 The context shape *is* the condition — no `mkIf`, no `enable` flag.
 
+### Content stays with its entity (v0.20.0)
+
+Every entity resolves in its own **scope**, and class content belongs to the scope that wrote it.
+A user's `nixos` / `darwin` / `os` does **not** reach its host by nesting: it crosses only through
+a delivery that names a receiver (`receiver = host`), because the host accepts it
+(`den.batteries.user-aspects`), or — during the #694 transition, until 2027-01-01 — through two
+default batteries that keep the old merge and warn about what they carry. Host→user content
+(`provides.to-users`, `provides.<user>`) is still built in, and `host-aspects` still works when a
+user opts in. See §4, §5 and §7.
+
 ---
 
 ## 2. Quickstart (flake, flake-parts)
@@ -156,7 +176,10 @@ let
   outputs = inputs:
     (inputs.nixpkgs.lib.evalModules {
       modules = [ (inputs.import-tree ./modules) ];
-      specialArgs.inputs = inputs;
+      specialArgs = {
+        inherit inputs;
+        inherit (inputs) self;      # template only; `with-inputs` supplies it
+      };
     }).config;          # template: `.config`  ·  the from-zero-to-den guide: `.config.flake`
 in
 with-inputs outputs
@@ -229,8 +252,10 @@ Per-schema-entry attributes:
 |---|---|---|---|
 | `includes` | listOf raw | `[]` | aspects/policies activated for every entity of the kind |
 | `excludes` | listOf raw | `[]` | suppressed for every entity of the kind |
+| `admits` | attrset | `{ default = null; allow = [ ]; deny = [ ]; }` | what entities of this kind accept as a delivery receiver; `default` is `null`/`"allow"`/`"deny"`, lists join across layers (§5) |
+| `policyEnforcement` | nullOr enum | `null` | who may exclude the policies entities of this kind register: `"strict"` / `"per-policy"` / `"lenient"` (§5) |
 | `isEntity` | bool | computed | real entity (fan-out/policy target); set explicitly for content-free kinds |
-| `isolated` | bool | `false` | ancestors cannot collect into an isolated scope |
+| `isolated` | bool | `false` | **deprecated, warns** (v0.20.0): entity scopes are already bounded. Still keeps a non-entity scope's content out of its ancestors, and withholds its users from a host's `user-aspects` |
 | `isStrict` | bool | `false` | build this kind's instances closed (undeclared attrs throw); `den.lib.strict` is the entry `{ isStrict = true; }` |
 | `inherits` | listOf kind | `[]` | kinds whose declarations this kind includes, e.g. `den.schema.host.inherits = [ den.schema.conf ]` |
 | `parent` | nullOr str | `null` | enclosing entity kind (e.g. `user.parent = "host"`) |
@@ -248,6 +273,15 @@ Entities also accept their own `includes`/`excludes` (`den.hosts.<sys>.<name>.in
 `den.homes.<sys>.<name>.excludes`, …). They are declared on `den.schema.conf`, so they work even
 on a strict kind, and they are the most specific activation site: an instance's `includes` are
 appended after its kind's schema includes, and instance `excludes` apply to its subtree.
+
+### Migration flags (v0.20.0)
+
+`den.migrations.user-host-content.acknowledged = true` adopts the #694 end state now: a user's
+`nixos` / `darwin` / `os` stays with the user, and only explicitly included
+`den.batteries.user-aspects` / `den.batteries.mutual-provider` apply. Until 2027-01-01 both
+batteries ride along as **transition defaults** on every host, and den warns once per host and
+class about content that arrives only through them. Nothing reads the clock — the release planned
+for that date removes the shims; until then, updating `den` is what changes behaviour.
 
 ### Strict mode
 
@@ -279,9 +313,12 @@ Pre-registered kinds:
 | `conf`, `fleet` | `modules/options.nix` (`conf = {}`, `fleet = {}`) |
 | `host`, `user`, `home` | `modules/options.nix` |
 | `flake`, `flake-system`, `flake-parts`, `default` | `modules/context/flake-schema.nix` |
-| `wsl-host`, `hm-host` | created on demand by the `wsl` / `homeManager` batteries |
+| `wsl-host` | the `wsl` battery's `host-to-wsl-host` policy (`resolve.to "wsl-host"`), per host with `wsl.enable` |
+| `hm-host` | **not** pre-registered: the `homeManager` battery only *reads* `den.schema.hm-host.includes`; declare that kind yourself to use the hook |
 
 Anything else is added by a battery or by you — writing `den.schema.my-kind = { … }` registers it.
+`den.schema.hm-host.includes = [ … ]` is therefore the way to add aspects to every host that
+enables home-manager, and declaring it is what creates the kind.
 `default` is the `den.default` routing kind; the old `*-to-default` policies are gone and
 `den.default` is injected as a schema include for `host`/`user`/`home` instead
 (`modules/aspects/defaults.nix`).
@@ -311,7 +348,8 @@ the same thing.
 | `wsl.enable` / `.module` | bool (default `false`) / deferredModule | `inputs.nixos-wsl.nixosModules.default` |
 | `*` | from `den.schema.host` + freeform | |
 
-`instantiate = [ ]`-style skipping: `intoAttr = [ ]` omits placement.
+`intoAttr = [ ]` omits placement entirely (the microvm tutorial uses it for a guest that is
+built but not exposed as a top-level flake output).
 
 ### `den.hosts.<sys>.<name>.users.<user>` — `attrsOf userType`
 
@@ -397,12 +435,15 @@ den.aspects.gaming = {
 };
 ```
 
-Den **auto-creates** an aspect per entity (`den.aspects.<host>`, `den.aspects.<user>`,
-`den.aspects."<user>@<host>"`, `den.aspects.<home>`). Declare `den.aspects.*` manually only for
-shared aspects, or to *extend* the auto-created ones (any file may).
+Den **auto-creates** an empty aspect per entity (`den.aspects.<host>`, `den.aspects.<user>`,
+`den.aspects.<home>`, plus `den.aspects."<user>@<host>"` when a `user@host` home is declared).
+Declare `den.aspects.*` manually only for shared aspects, or to *extend* the auto-created ones
+(any file may).
 
-Auto-created host/user aspects are themselves parametric (`{ host, ... }:` / `{ host, user, ... }:`)
-and carry an empty class bucket for every class the entity's `classes` list enables.
+An auto-created aspect is a plain attrset with one empty bucket per class the entity enables
+(`nixos` for a host, `homeManager` for a home, the user's `classes` list for a user) — the
+entity's `aspect` field is resolved through a parametric self-provide, so the value itself need
+not be a function. Every aspect is callable through its built-in `__functor`.
 
 ### `den.ful` — namespaced aspect collections
 
@@ -417,7 +458,9 @@ alias `eg`. See §9.
 |---|---|---|
 | `<class>` | module / function-module | config merged into entities of that class |
 | `includes` | listOf provider | providers (aspects, sub-aspects, functions) pulled in |
-| `excludes` | listOf provider | aspects/policies excluded from this subtree |
+| `excludes` | listOf provider | aspects/policies excluded from this subtree; on a host's own aspect, from the host's users too (§5) |
+| `admits` | attrset | what this entity accepts as a receiver; `{ default = null; allow = [ ]; deny = [ ]; }` (v0.20.0, §5) |
+| `policyEnforcement` | nullOr enum | who may exclude the policies this aspect registers (§5) |
 | `provides` (alias `_`) | submodule | legacy sub-aspect namespace; `<aspect>.provides.<name>` is also reachable as `<aspect>.<name>`. Direct nesting is current, but `provides` is still required for the cross-entity keys `to-users`, `to-hosts` and `<host>` on a user aspect. `<aspect>._` includes every depth-1 child |
 | `policies` | policy registry | named policy functions, activated by placing in `includes` |
 | `meta` | freeform submodule | `handleWith`, `aspect-chain`, `collisionPolicy`; `guard`/`aspects` for conditional aspects; plus auto `name`/`loc`/`file`/`self` |
@@ -478,15 +521,24 @@ At scope `S`, destructuring an entity-kind arg:
    warning. (Deliberate: legit fan-out and misplacement are indistinguishable without whole-fleet
    context, so a warning would fire on correct code.)
 
-A **static** aspect (plain attrset) whose class module names a *descendant* kind is promoted to
-parametric and fanned out exactly like the aspect-level form:
+A **static** aspect's class module that names a *descendant* kind fans out once per instance of
+that kind, with the instance bound in that module's context — the rest of the aspect stays at the
+including scope:
 
 ```nix
-# included at HOST scope — `user` is a descendant of `host` → promoted, fanned out per user
+# included at HOST scope — `user` is a descendant of `host` → this nixos module emits per user
 den.aspects.desktop = {
   nixos = { user, ... }: { users.users.${user.userName}.extraGroups = [ "video" "input" ]; };
 };
 ```
+
+For a static aspect, only the class module that needs the descendant fans out (v0.20.0, #761).
+The aspect's `includes`, `policies`, `provides`, static class content and pipe keys apply
+**once** at the including scope, a host with no users still keeps them, and an optional arg
+(`user ? null`) is not fanned. A class key defined more than once where one definition needs the
+descendant is emitted per definition — at the fanning scope and again at the kind's own scope.
+(Before v0.20.0 the whole aspect was promoted, so includes/provides fanned and a userless host
+lost everything.) An aspect-level parametric function still fans as a whole.
 
 Consequence: a host-scope `{ user, ... }` aspect fans out over users but emits on the *host*
 class. It does **not** deliver `homeManager` content to users. To target another entity, use
@@ -512,19 +564,34 @@ scope into a user's home. Same for `user` at host scope.
 |---|---|---|
 | `den.aspects.igloo` | `nixos` / `os` | igloo's OS config |
 | `den.aspects.igloo` | `homeManager`, `user` | **nowhere** |
+| `den.schema.host.includes` | `nixos` | igloo's OS config |
+| `den.schema.host.includes` | `homeManager` | **nowhere** |
+| `den.aspects.igloo.<child>` (not a user name) | any | **nowhere** — children are not walked unless `includes`d |
 | `den.aspects.tux` | `homeManager` | tux's home only |
 | `den.aspects.tux` | `user` | `users.users.tux` on igloo |
-| `den.aspects.tux` | `nixos` / `os` / `darwin` | **every host tux lives on** ⚠️ bug [#694](https://github.com/denful/den/issues/694) |
+| `den.aspects.tux` | `nixos` / `os` / `darwin` | stays in tux's scope; during the #694 transition it also reaches tux's hosts (warned, ends 2027-01-01), and permanently only where the host includes `user-aspects` |
 | `igloo.provides.to-users` | `homeManager` | every user on igloo |
+| `igloo.provides.to-users` | `nixos` | igloo's OS config, once |
 | `igloo.provides.tux` | `homeManager` / `user` | tux only |
 | `tux.provides.igloo` | `homeManager` | tux's home, only on igloo |
-| `tux.provides.to-hosts` | `nixos` | igloo's OS config |
-| `igloo.includes = [ aspects.host-aspects ]` + user opts in | `homeManager` | that user's home |
+| `tux.provides.igloo` / `to-hosts` | `nixos` | igloo's OS config, through `mutual-provider` (transition default now, opt-in after) |
+| `igloo.includes = [ den.batteries.host-aspects ]` + user opts in | `homeManager` | that user's home |
+| `den.schema.user.includes = [ den.batteries.host-aspects ]` | `homeManager` | every user's home |
+| `igloo.includes = [ den.batteries.user-aspects ]` (or on the schema) | users' `nixos` / `os` / `darwin` | igloo's OS config |
+| `policy.include.at host aspect` from a user policy | `nixos` | igloo's OS config (§5) |
+| `policy.provide { receiver = host; … }` from a user policy | `nixos` | igloo's OS config (§5) |
+| `policy.include aspect` from a user policy | `nixos` | **lands in tux's scope**; reaches igloo only through `user-aspects` (transition default now, warned) — with the flag set it stays with tux |
 
-⚠️ [#694](https://github.com/denful/den/issues/694): untargeted `nixos`/`darwin`/`os` on a **user**
-aspect reaches every host that user lives on, with no opt-in. The planned fix makes it opt-in via
-a `user-aspects` battery mirroring `host-aspects`. Until then use the `user` class (which only
-ever touches `users.users.<name>`) or `provides.<host>` / `provides.to-hosts`.
+⚠️ [#694](https://github.com/denful/den/issues/694), changed in v0.20.0: an untargeted
+`nixos` / `darwin` / `os` on a **user** aspect no longer reaches the user's hosts by nesting, and
+the end state keeps it in the user scope. During the transition (until 2027-01-01, or until
+`den.migrations.user-host-content.acknowledged = true`) the `user-aspects` and `mutual-provider`
+transition defaults still carry it, and the host logs one warning per class (`nixos`, `darwin`,
+`os`) listing each entry that arrives only that way. To keep the content deliberately: include
+`den.batteries.user-aspects` on the host (optionally
+`(den.batteries.user-aspects { users = [ "tux" ]; })`), or send it through
+`provides.to-hosts` with `den.batteries.mutual-provider`. To keep it with the user: the `user`
+class, a `receiver = host` delivery, or the acknowledgement flag.
 
 Use `to-users` when the *host* decides; use the `host-aspects` battery when each *user* decides
 whether to take the host's home config.
@@ -621,11 +688,17 @@ den.default = {
 Owned/static configs are deduplicated across pipeline stages, so they land **once**. Parametric
 functions in `den.default.includes` are not deduplicated: every scope whose context has the
 function's arguments calls it, so `{ host }` runs at the host **and** at each user on that host,
-while `{ host, user }` runs only at users. A `{ host }` function that sets host options therefore
-defines them once per user as well and can fail with "is defined multiple times"; put host-only
-parametric aspects in `den.schema.host.includes`, or keep the aspect static and take `host` in the
-class module (`nixos = { host, ... }: { … };`). Write includes as bare functions —
-`den.lib.perHost`/`perUser`/`perHome` still exist but warn; `den.lib.take.exactly` is deprecated.
+while `{ host, user }` runs only at users. During the #694 transition a user-scope
+`nixos`/`darwin`/`os` emission still reaches the host, so a `{ host }` function that sets host
+options defines them once per user as well — list/`lines` options duplicate their content, and
+unique or read-only options throw; after `den.migrations.user-host-content.acknowledged = true`
+the user-scope copy stays with the user. A `{ host, user }` function still lands on the host at
+most once in either mode: at the host scope it fans out over the users and emits on the host
+(§4 descendant fan-out). To land host options exactly once, put host-only parametric aspects in
+`den.schema.host.includes`, or keep the aspect static and take `host` in the class module
+(`nixos = { host, ... }: { … };`).
+Write includes as bare functions — `den.lib.perHost`/`perUser`/`perHome` still exist but warn;
+`den.lib.take.exactly` is deprecated.
 
 ### Aspect settings (typed per-host tunables)
 
@@ -701,10 +774,12 @@ den.schema.host.includes = [ den.policies.p ];   # every host
 den.aspects.igloo.includes = [ den.policies.p ]; # this aspect subtree
 ```
 
-`excludes` prevents firing in a subtree; **parent excludes are authoritative over child includes**.
-Aspects and policies mix freely in `includes`. Use `den.lib.policy.mkPolicy name fn` for inline
-policies that don't need the registry — it returns `{ __isPolicy = true; name; fn; }`, which is
-how the pipeline tells a policy from an aspect.
+`excludes` prevents firing in a subtree. From v0.20.0 matching is by **origin**: an exclude
+removes exactly the record it names — and an aspect exclude also removes the policies originating
+from it. A host's own aspect excludes reach its users too. See *Excludes* below. Aspects and
+policies mix freely in `includes`. Use `den.lib.policy.mkPolicy name fn` for inline policies that
+don't need the registry — it returns `{ __isPolicy = true; name; fn; }`, which is how the pipeline
+tells a policy from an aspect.
 
 ### Effect constructors (`den.lib.policy.*`)
 
@@ -717,17 +792,20 @@ how the pipeline tells a policy from an aspect.
 | `resolve.withIncludes includes bindings` | attach includes to the new scope |
 | `resolve.shared.withIncludes includes bindings` | shared fan-out + attached includes |
 | `resolve.to.withIncludes kind includes bindings` | explicit kind + attached includes |
-| `include aspect` | inject an aspect into the current resolution (walks the aspect tree) |
-| `exclude aspect` | remove an aspect via the constraint registry |
-| `deliver spec` | user-facing delivery primitive (below) |
-| `route spec` | sugar over `deliver`: `fromClass`→`from`, `intoClass`→`to`, `path`→`at`, `reinstantiate`→`mode = "verbatim"` |
-| `provide spec` | sugar over `deliver`: `class`→`to`, `module`→`from.module` |
+| `include aspect` | inject an aspect into the firing scope — emitted for the firing **entity**, not moved to an ancestor. A host-registered policy firing at a user scope additionally sends the include's host-class part to the host, while the user keeps its full copy (v0.20.0) |
+| `include.at entity aspect` | include and name the entity the content attaches to; must be a relatum of the instance, and the receiver's `admits` applies |
+| `include.atClass class entity aspect` | same, resolved for `class` instead of the entity's own class (entities with no class, or another class's part) |
+| `exclude aspect` | remove an aspect (and the policies originating from it) |
+| `deliver spec` | user-facing delivery primitive (below); `receiver` is **not** a `deliver` field |
+| `route spec` | sugar over `deliver`: `fromClass`→`from`, `intoClass`→`to`, `path`→`at`, `reinstantiate`→`mode = "verbatim"`; accepts `receiver` |
+| `provide spec` | sugar over `deliver`: `class`→`to`, `module`→`from.module`; accepts `receiver` |
 | `instantiate spec` | request post-pipeline instantiation (entity, or `{ name, class, instantiate, intoAttr }`) |
 | `spawn { classes ? null }` | deferred node spawn, resolved post-walk over the parent's full scope tree (host + siblings) so projected content sees fleet-wide pipe values |
 | `pipe` | pipe builder |
 | `pipelineOnly value` | tag a value `collisionPolicy = "class-wins"` |
 | `mkPolicy name fn` | build `{ __isPolicy = true; name; fn; }` |
-| `for entity policy` / `when predicate policy` | conditional wrappers (preserve identity so `excludes` still matches) |
+| `strict policy` | mark a policy so only its registrant may exclude it under `policyEnforcement = "per-policy"` |
+| `for entity policy` / `when predicate policy` | conditional wrappers (preserve identity, so an exclude of the wrapped record still matches) |
 
 ### `policy.resolve` — enrichment vs entity resolution
 
@@ -755,23 +833,107 @@ policy.deliver {
 - `merge` — union into the target class bucket (use `at = []`).
 - `nest` — evaluate and place at `at`.
 - `verbatim` — place collected module wrappers **by reference** (for targets whose `merge`
-  re-instantiates, e.g. microvm guest config). There is no `reinstantiate` flag; use `mode`.
-  Class sources only.
+  re-instantiates, e.g. microvm guest config). `deliver` has no `reinstantiate` flag — use
+  `mode`; `policy.route` still accepts `reinstantiate = true` as sugar for it. Class sources only.
 - `guard` failing ⇒ contributes nothing. `adaptArgs` adapts module args (with non-empty `at`,
   source modules eval in a submodule whose `specialArgs` = `adaptArgs` applied to target args).
 - `policy.deliver` deliberately has **no** `appendToParent` — use a class source whose `to` already
-  names the target.
+  names the target. Route-internal mechanism fields (`collectSubtree`, `appendToParent`,
+  `instantiate`, `adapterKey`, `adapterModule`, …) ride through `deliver`'s private `__extra`; they
+  are not part of the `deliver` surface.
 - Passing both `path` and `intoPath` to `policy.route` is an error. `intoPath` is the public
   alias that pairs with `fromClass`/`intoClass` (the `forward` battery's naming).
 - `policy.route` also accepts `collectSubtree = true` — also collect the source class's content
   from descendant scopes, not just this scope. That is what the built-in `packages-to-flake-parts`
   uses so per-system `packages` gather host/user contributions.
 
+### `receiver` — where a delivery lands
+
+`policy.provide`, `policy.route` and `den.batteries.forward` accept `receiver = <entity record>`
+(v0.20.0). Without it a delivery stays in its **source scope** — with one exception: a
+`provide`/`route` emitted by a policy that fires **below its registrant** (a host-registered
+`{ host, user, … }` policy firing at a user scope) is aimed at the registrant when its target
+class is the registrant's own class (or `os`); a route into a user-side class stays where it
+fired. With `receiver` the delivery lands in the first scope, walking up from the source
+(inclusive), whose own entity is that record:
+
+```nix
+den.policies.user-motd = { host, user, ... }: [
+  (den.lib.policy.provide {
+    class = host.class;
+    module.environment.etc."motd.d/${user.userName}".text = "Hello, ${user.userName}";
+    receiver = host;
+  })
+];
+den.schema.user.includes = [ den.policies.user-motd ];
+```
+
+- Matching is by **identity**, not name/kind: a record copied with `//` keeps the original's
+  identity, so it still delivers to the original's scope.
+- The receiver must be on the source scope's ancestor chain — a user on igloo cannot deliver to
+  iceberg. A non-entity value (no `id_hash`) is an error.
+- A standalone home binds a `host` it does not sit under: guard user-side routes with
+  `host ? class && home == null`, as den's own batteries do.
+- Scopes without their own entity (a microvm guest scope that binds the real `host`) are passed
+  over, so `receiver = host` there lands on the real host.
+- Den's own channels — `homeManager`, `hjem`, `maid`, `user`, user shells — already deliver with
+  `receiver = host`, and `makeHomeEnv` builds its `userForward` that way; a delivery you write by
+  hand stays in its source scope until you add `receiver`.
+
+### Receiving: `admits` and `policyEnforcement`
+
+A receiver decides which deliveries land on it. Both options sit on an entity's **aspect** and on
+its **kind's schema**:
+
+```nix
+den.aspects.igloo.admits = {
+  default = "deny";                          # null/"allow" (default) or "deny"
+  allow = [ den.policies.trusted ];
+  deny  = [ den.aspects.tux.policies.to-host ];
+};
+den.schema.host.policyEnforcement = "strict"; # "strict" | "per-policy" | "lenient"
+```
+
+- `deny` withholds deliveries **from the listed origins**; `default = "deny"` refuses every
+  delivery that isn't allowed, naming the source and policy. `deny` wins over `allow`.
+- Entries match by **value** — a policy record or an aspect, including its origin chain — not by
+  name. Two policies called `deliver` are two entries.
+- Layers join: the kind's schema and the entity's aspect both apply, and a `"deny"` default in
+  any layer cannot be loosened by another.
+- **Den's own channels land unconditionally** (`user-to-host`, the home-env forwards). The
+  `user-aspects` acceptance is not a channel and is gated as a whole battery: under
+  `default = "deny"` it must appear in `admits.allow`, or den throws.
+- `policyEnforcement` decides who may **exclude** the policies this entity registers: `"strict"`
+  (registrant only), `"per-policy"` (default — each policy decides, via `policy.strict`), or
+  `"lenient"`. The strictest value in any layer wins; a policy registered on both sides
+  (`den.default`) stays excludable from either side.
+- Not checked: a `forward` written as aspect content (outside a policy include), and a forward
+  built by a function at walk time.
+
+### Excludes (origin-matched, v0.20.0)
+
+- An **aspect** exclude removes the aspect and the **policies that originate from it** (a
+  sub-aspect counts; the match stops at a path boundary, so `tools` does not reach `toolsx`).
+- A **policy** exclude removes exactly that record, by value: `excludes = [ den.policies.p ]` and
+  `policy.exclude den.policies.p` both match it, but never another record that shares its name.
+- `policy.when` / `policy.for` / `policy.strict` wrappers stay reachable while the wrapper is
+  exactly what den built: excluding the inner record removes the wrapper. Any `//` applied
+  afterwards makes it a different record.
+- A constructor (`args: den.lib.policy.mkPolicy …`) builds a new record on every call, so an
+  exclude written as a second call names nothing. Bind the record once, or register it in
+  `den.policies`. Den warns when an exclude names a policy that never registered, and hints when
+  one with the same name did.
+- A host's own aspect (`den.aspects.<host>.excludes`) covers the host **and its users**, like
+  `den.hosts.<sys>.<host>.excludes` and `den.schema.host.excludes`.
+- `excludes` inside a host's `provides.<user>` or `provides.to-users` is **refused with an error**
+  — it is delivered too late to apply.
+
 ### `policy.include` vs `policy.provide`
 
 | | `include` | `provide` |
 |---|---|---|
 | path | walks the aspect tree | bypasses the tree |
+| lands in | the scope where the policy fires (both the user's full copy and, for a host-registered policy firing below the host, the include's host-class part on the host) | the source scope, or `receiver = <entity>` |
 | dedup | include dedup | deduped by policy/class/path |
 | use for | aspects participating in full resolution (constraints, nested includes, parametric dispatch) | delivering raw modules straight to a class |
 
@@ -784,8 +946,8 @@ registered by a battery or by `modules/policies/{flake,flake-parts}.nix`.
 |---|---|---|
 | `host-to-users` | `host` → `user` | one shared `{ host, user }` scope per `host.users` entry. A host aspect child keyed by a user's name (`den.aspects.igloo.tux`) is included as well — but it currently reaches **every** user; prefer `provides.tux` |
 | `os-to-host` | `os` class | route `os` content to the host's own OS class, in every scope binding a host |
-| `user-to-host` | `user` class | route to `users.users.<userName>`, injecting `osConfig` |
-| `host-to-hm-users` / `hm-user-detect` | `homeManager` | import HM OS module; forward each HM user into `home-manager.users.<name>` |
+| `user-to-host` | `user` class | route to `users.users.<userName>` with `receiver = host`, injecting `osConfig` |
+| `host-to-hm-users` / `hm-user-detect` | `homeManager` | import HM OS module; forward each HM user into `home-manager.users.<name>` with `receiver = host` |
 | `host-to-hjem-users` / `hjem-user-detect` | `hjem` | → `hjem.users.<name>` |
 | `host-to-maid-users` / `maid-user-detect` | `maid` (NixOS only) | → `users.users.<name>.maid` |
 | `host-to-wsl-host` / `wsl-to-host` | `wsl` | resolve `wsl-host` when `host.wsl.enable` on a NixOS host; route to host's `wsl.*` |
@@ -794,6 +956,11 @@ The three home-environment families are **not** written out in the source: they 
 `den.lib.home-env.makeHomeEnv`, which returns `{ battery, userDetect, hostConf }`. `hostConf`
 declares the `<optionPath>.enable` / `.module` options (`home-manager`, `hjem`, `nix-maid`), and
 the `*-user-detect` half covers users resolved by registry/policy rather than via `host.users`.
+
+Two batteries ride along as **transition defaults** (until 2027-01-01 or the acknowledgement
+flag, §7): `user-aspects` accepts each user's host-class output, and `mutual-provider` delivers
+`provides.to-hosts` / `provides.<host>` host-class content. Both are opt-in after the transition,
+and either can be excluded per host or fleet-wide.
 
 Flake output traversal (`policies/flake.nix`):
 
@@ -886,9 +1053,10 @@ No pipe policy is needed for same-scope aggregation.
 | `alice` | `tux.homeManager` | nothing (siblings isolated) |
 | `igloo` | `tux.homeManager` | nothing unless a host-scope pipe policy binds the pipe — **and only if the user emits nothing of its own** |
 
-Isolation can be relaxed per kind with `den.schema.<kind>.isolated = true`: an ancestor collecting
-its subtree cannot then cross into the isolated scope (the isolated scope still collects its own
-content).
+Isolation can be tightened per kind with `den.schema.<kind>.isolated = true`, which is
+**deprecated and warns** in v0.20.0: every entity scope is already a boundary. It still keeps a
+scope of that kind (including one with no entity of its own) out of its ancestors, and withholds
+its users from a host's `user-aspects`; it never blocks a delivery that names its receiver.
 
 ### Pipe stages (`den.lib.policy.pipe`)
 
@@ -1017,17 +1185,31 @@ or integration layers and have nothing to include — their headings name the cl
 | `(den.batteries.unfree [ "vscode" ])` | `allowUnfreePredicate` in nixos/darwin/homeManager; on a user also allowed on the host's OS config. Predicate builder auto-included in `den.default` |
 | `(den.batteries.insecure [ "openssl-1.1.1w" ])` | `permittedInsecurePackages`; predicate builder auto-included in `den.default` |
 | `den.batteries.host-aspects` | projects user-relevant classes (e.g. `homeManager`) from a host aspect tree onto opted-in users |
+| `den.batteries.user-aspects` | **v0.20.0** — host accepts each user's whole host-class output (`nixos`/`darwin`/`os` and any class the host collects); `(den.batteries.user-aspects { users = [ "tux" ]; })` narrows it; host side only |
+| `den.batteries.mutual-provider` | **v0.20.0** — delivers a user's `provides.to-hosts` / `provides.<host>` host-class content to the host |
 | `(den.batteries.tty-autologin "alice")` | systemd getty autologin on TTY1 (NixOS) |
 | `(den.batteries.vm-autologin "alice")` | VM autologin (NixOS VMs) |
-| `den.batteries.forward { … }` | generic forwarding primitive / custom class factory |
+| `den.batteries.forward { … }` | generic forwarding primitive / custom class factory; accepts `receiver` |
 | `den.batteries.import-tree` | auto-import `.nix` files; class from dir name (`_<class>/`) |
 | `den.batteries.flake-scope` | exposes `lib`, `inputs`, `den` to pipeline functions *and* class modules (tagged `pipelineOnly`) |
 | `den.batteries.inputs'` | `inputs'` as a top-level module arg (per-system inputs) |
 | `den.batteries.self'` | `self'` as a top-level module arg |
-| `den.batteries.mutual-provider` | **inert compatibility shim, no effects** |
 
-`mutual-provider` does nothing on purpose: host↔user routing is now built into the pipeline. Keep
-including it if you have it; new code doesn't need it.
+`user-aspects` and `mutual-provider` are the #694 replacement for the old unconditional
+user→host merge. Until 2027-01-01 (or `den.migrations.user-host-content.acknowledged = true`)
+each also applies as a **transition default** on every host, so existing configs keep working and
+the host warns about content that arrives only that way. After the transition they are opt-in:
+include them on the host (`den.schema.host.includes`), or exclude them to opt out early:
+
+```nix
+den.schema.host.includes = [ den.batteries.user-aspects den.batteries.mutual-provider ];
+den.schema.host.excludes = [ den.batteries.mutual-provider ];   # every host
+den.aspects.igloo.excludes = [ den.batteries.mutual-provider ]; # one host
+```
+
+During the transition, excluding `mutual-provider` alone does not stop `to-hosts` content: the
+`user-aspects` default still lifts the user's whole host-class output. Exclude both to stop it
+before acknowledging. The two are independent — including one does not imply the other.
 
 ```nix
 den.default.includes = [ den.batteries.define-user den.batteries.hostname den.batteries.flake-scope ];
@@ -1053,13 +1235,21 @@ Batteries compose freely with inline config in the same `includes` list.
 | `flake-parts` | `inputs.flake-parts` | per-system `perSystem` modules |
 
 `os`, `user` and `wsl` are wired with the lighter `den.lib.policy.route`; `homeManager`, `hjem`
-and `maid` use `den.batteries.forward` (via `makeHomeEnv`) internally.
+and `maid` use `den.batteries.forward` (via `makeHomeEnv`) internally. `os` and `wsl` are
+*in-place* routes/aliases in the scope that fires (`os` → the host's OS class at `path = []`,
+`wsl` → `<host.class>.wsl`), so user-scope `os`/`wsl` output reaches the host the same way any
+other user host-class content does (#694 transition or `user-aspects`). `user-to-host` and every
+home-env forward name `receiver = host`, so they keep landing where they did before #694.
 
 **Activation rule**: writing `homeManager`/`hjem`/`maid` on an aspect is *not enough* — at least
 one user must list the class in `users.<name>.classes` (default `[ "user" ]`). Each home-env
 battery declares a `<optionPath>.{enable,module}` pair on the host (`home-manager`, `hjem`,
 `nix-maid`); `enable` defaults to "some user has the class", `module` defaults to the module from
 the flake input. Set `module` to pin, patch, or supply a module without the input.
+
+The `homeManager` battery also reads `den.schema.hm-host.includes` — declare that kind yourself
+(`den.schema.hm-host.includes = [ … ]`) to add aspects to every host that enables home-manager.
+The battery does not create the kind (§3).
 
 ```nix
 den.hosts.x86_64-linux.igloo.users.alice.classes = [ "homeManager" "hjem" ];
@@ -1091,11 +1281,19 @@ den.batteries.forward {
   guard = args: bool;                        # optional
   adaptArgs = args: attrs;                   # optional
   adapterModule = { … };                     # optional, submodule type override
+  receiver = host;                           # optional (v0.20.0), defaults to the source scope
 }
 ```
 
 `intoClass`/`intoPath` may be omitted entirely if the source class declares
 `den.classes.<name>.forwardTo = { class; path?; }`.
+
+With `receiver`, the forward lands in the first scope up the source's ancestor chain whose own
+entity is that record (§5), and the receiver's `admits` applies; without it the content stays in
+the source scope. A *tier-1* forward (no guard/adaptArgs/adapterModule, static `intoPath`, source
+already collected in the same scope) keeps its fast path with `receiver` attached; anything more
+complex becomes a `__complexForward` route that carries the whole spec. A forward written directly
+as aspect content, or built by a function at walk time, skips the acceptance check.
 
 Guard forms: `lib.optionalAttrs` when testing whether an **option is defined**; `lib.mkIf` when
 testing a **config value**.
@@ -1316,13 +1514,17 @@ flake-parts. Public-ish entries worth knowing:
 | Entry | Notes |
 |---|---|
 | `den.lib.__findFile` | angle-bracket resolver |
-| `den.lib.aspects.resolve` / `resolveImports` / `resolveWithPaths` / `resolveWithState` | **internal** resolution helpers. `resolveWithPaths` is what `mainModule` uses so the pipeline runs once per entity; `resolveWithState` feeds `den.lib.capture` |
+| `den.lib.aspects.resolve` / `resolveImports` / `resolveWithPaths` / `resolveWithState` | **internal** resolution helpers. `resolveWithPaths` is what `mainModule` uses so the pipeline runs once per entity; `resolveWithState` feeds `den.lib.capture`. `resolveImports` is the static path (no entity instantiation): it materializes `policy.spawn`, so `host-aspects` projections survive it, and resolving a *user* with its host in the context now seeds the host as parent for that materialization |
 | `den.lib.aspects.fx.constraints` | `exclude`, `substitute`, `filterBy` handler records for `meta.handleWith` |
 | `den.lib.aspects.fx.keyClassification.isStructuralKey` | what makes a key structural (used by the settings generator) |
 | `den.lib.aspects.hasAspectIn`, `collectPathSet`, `mkEntityHasAspect`, `mkProjectedHasAspect` | entity `hasAspect` building blocks |
 | `den.lib.resolveEntity kind ctx` | **public** entity resolver (used by `config.resolved` and the flake outputs). Not a rename of `resolveStage` to worry about — there is no `den.lib.resolveStage` |
-| `den.lib.policy.{resolve,include,exclude,route,provide,instantiate,spawn,deliver,pipe,pipelineOnly,mkPolicy,for,when}` | |
+| `den.lib.policy.{resolve,include,exclude,route,provide,instantiate,spawn,deliver,pipe,pipelineOnly,mkPolicy,for,when,strict}` | `include` also has `.at` / `.atClass` (§5); `strict` marks a policy registrant-only |
 | `den.lib.policyInspect.inspect` | |
+| `den.lib.acceptance` | #694 reception plumbing: acceptance context keys, `atCtx`, channel checks |
+| `den.lib.enforcement` | `strictest` — the `policyEnforcement` layer order used by schema/aspect merging |
+| `den.lib.migrations` | `removalDate` (`2027-01-01`) and `transitionActive` |
+| `den.lib.argsName` | `setOf` / `pathOf` / `withoutStoreHash` — identity strings for battery arguments |
 | `den.lib.home-env.{makeHomeEnv,mkDetectHost,mkIntoClassUsers}` | build a home-env battery |
 | `den.lib.forward` | the `forward` implementation behind `den.batteries.forward` |
 | `den.lib.capture` (+ `den-diagram`) | `capture`, `captureAll`, `captureWithPaths`, `captureWithPathsWith`, `captureFleet` |
@@ -1331,6 +1533,7 @@ flake-parts. Public-ish entries worth knowing:
 | `den.lib.strict` | schema entry `{ isStrict = true; }` — assign to a kind (`den.schema.host = den.lib.strict`) |
 | `den.lib.nixModule` | the whole Den module set as one nix module (no flake) |
 | `den.lib.schema.mkInstanceType { extraModules, strict, specialArgs } kind` | build a registry's instance type; options first, kind second |
+| `den.lib.schema.mkInstanceRegistry` | gen-schema passthrough; since v0.20.0 it supplies nixpkgs `lib` to its modules like `mkInstanceType` |
 | `den.lib.nsTypes` / `den.lib.schema` / `den.lib.schemaUtil` | namespace + gen-schema plumbing (mostly internal) |
 | `den.lib.synthesizePolicies` | policy synthesis helper |
 
@@ -1340,8 +1543,9 @@ flake-parts. Public-ish entries worth knowing:
   `fixedTo`/`expands` still return a parametric wrapper. Every aspect already has a `__functor`.
 - `den.lib.canTake` and `.{atLeast,exactly,upTo}` — pure predicates, do **not** warn; still used
   by the type system.
-- `den.lib.take.{exactly,atLeast,upTo}` — context guards; `exactly` warns, the rest are identity.
-  `take.unused` is a plain helper, does not warn.
+- `den.lib.take.{exactly,atLeast,upTo}` — context guards; `exactly` warns and gates on exact
+  context, `atLeast`/`upTo` warn and return the function unchanged. `take.unused` is a plain
+  helper, does not warn.
 - `den.lib.perHost` / `perUser` / `perHome` — now thin aliases for `({ host, ... }: …)`. They no
   longer self-suppress: the binding-half rewrite means a config that relied on the old silent `{}`
   will now see the wrapped aspect bind.
@@ -1350,6 +1554,9 @@ flake-parts. Public-ish entries worth knowing:
   the entry's `imports` is recognised; one reached through a nested import is not.
 - `den.lib.schema.mkInstanceType kind options` — kind-first argument order still works and warns;
   use `mkInstanceType options kind`.
+- `den.schema.<kind>.isolated = true` — still evaluates, but warns: entity scopes are bounded
+  already. It only keeps non-entity scopes out of ancestors and withholds those users from a
+  host's `user-aspects`.
 - `den.ctx` — compat shim; see https://den.denful.dev/guides/migrate-ctx/.
 
 **Removed**: `den.stages.<kind>.includes` now throws with a migration message. Use
@@ -1393,16 +1600,20 @@ https://den.denful.dev/future/.
 ## 11. Pipeline walk order (walk-then-instantiate)
 
 1. **Walk** the scope tree from `flake`, collecting aspects, pipe data, routes and instantiate
-   requests into scope-partitioned state. Includes are deduplicated by `"${scope}/${identityKey}"`.
-   Scope IDs are `key=value` pairs sorted lexicographically (`"host=igloo,user=tux"`).
+   requests into scope-partitioned state. Includes are deduplicated by `"${scope}/${identityKey}"`,
+   and each policy records its **registrant** — the nearest own entity of the scope that registered
+   it. Scope IDs are `key=value` pairs sorted lexicographically (`"host=igloo,user=tux"`).
 2. **Per-scope wrapping** (`wrapClassModule`): each scope's class imports get that scope's entity
    context pre-applied, so the module system only sees its own args.
 3. **Pipe assembly** (`assemblePipes`, post-walk): expose pass → broadcast pass → per-scope
    assembly (extract raw entries, merge exposed child data, mark local config thunks, apply
    untargeted pipe effects, route inbound `pipe.as`, build `pipe.to` targets) → inject into scope
    contexts.
-4. **Route application**: `policy.route` specs read source content from scope partitions and inject
-   into target classes.
+4. **Delivery**: `route` / `provide` / forward specs read source content from scope partitions and
+   inject into target classes. With `receiver = <record>`, the target scope is the first one up
+   the source's ancestor chain whose own entity matches by identity; the delivery is then checked
+   against the receiver's `admits`. Without one, a provide/route from a policy firing below its
+   registrant is aimed at the registrant for the registrant's own class (and `os`).
 5. **Per-host extraction** (`applyInstantiates`): filter shared state to each host's subtree
    (host scope + descendants + ancestors such as `flake-system`, whose routes/provides must stay
    visible), then re-run class wrapping, provides and routes with the host as root scope.
@@ -1414,6 +1625,13 @@ Two mechanisms must stay in sync during every scope transition: `scope.provide` 
 handlers are visible to parametric resolution) and `state.currentScope` (which partition emissions
 write to). Both are set in the same `fx.bind` chain. If they diverge, content lands in the wrong
 scope — that is the shape of most "my config went to the wrong host" bugs.
+
+Three more identity-keyed inputs participate since v0.20.0: the **registrant** (a policy applies
+to the entity it was registered on, wherever it fires), the **receiver** (`receiver = <record>`,
+matched by `id_hash` or by value), and the **origin chain** an exclude matches against. The
+transition-default batteries publish acceptance keys into context (`den.lib.acceptance`); those
+keys are host-`id_hash`-scoped, so a guest nested under an accepting host does not inherit the
+acceptance.
 
 Built-in policy graph:
 
@@ -1433,15 +1651,25 @@ host ──host-to-hm-users──> home-manager users
 - Host scope delivers `nixos`/`darwin`/`os` only. User scope delivers `homeManager`/`user`.
   A `homeManager` key written on a host aspect (or on an aspect the host includes, even a
   `{ user, ... }:` one) is **dropped silently**.
-- ⚠️ [#694](https://github.com/denful/den/issues/694): untargeted `nixos`/`darwin`/`os` on a
-  **user** aspect reaches every host that user lives on. Use `user` class, `provides.<host>` or
-  `provides.to-hosts`.
-- `den.aspects.<host>.<username>` (host aspect child named after a user) reaches **every** user on
-  that host, not just that one. Use `provides.<username>`.
-- `den.default` owned configs are deduped and land once, but parametric functions in
-  `den.default.includes` run at every matching scope — `{ host }` runs at the host and each user,
-  so host-option definitions can collide (#694). Use `den.schema.host.includes` for host-only
-  parametric aspects.
+- ⚠️ v0.20.0 ([#694](https://github.com/denful/den/issues/694)): a user aspect's untargeted
+  `nixos`/`darwin`/`os` no longer reaches its hosts by nesting. Until 2027-01-01 (or
+  `den.migrations.user-host-content.acknowledged = true`) the transition defaults still carry it,
+  with one warning per host and class; afterwards it stays with the user. Keep it deliberately
+  with `user-aspects` on the host, or deliver with `receiver = host` / `provides.to-hosts` +
+  `mutual-provider`.
+- `policy.include` lands in the scope the policy **fires** in: a user policy's `nixos` is emitted
+  at the user scope (during the transition `user-aspects` still lifts it, warned). Use
+  `include.at host`, `provide { receiver = host; }`, or `provides.to-hosts` to target the host
+  deliberately.
+- `den.aspects.<host>.<username>` (host aspect child named after a user) still reaches **every**
+  user on that host, not just that one. Use `provides.<username>`.
+- `den.default` owned configs are deduped and land once, but a parametric function in
+  `den.default.includes` runs in every scope whose context has its arguments. A `{ host }`
+  function runs at the host **and** each user: with the transition defaults on the host gets both
+  copies (list options duplicate), and after acknowledgement the user-scope copy stays with the
+  user. A `{ host, user }` function instead fans out over the users at the host scope and lands
+  on the host once, acknowledged or not. Use `den.schema.host.includes` for host-only parametric
+  aspects.
 
 **Class modules / dispatch**
 - Flat-form class modules need `...`; aspect-level context wrappers should omit it.
@@ -1450,8 +1678,12 @@ host ──host-to-hm-users──> home-manager users
 - A parametric aspect whose entity kind is unreachable at that scope is a **silent no-op**.
 - Aspect-arg collisions with `specialArgs`/`_module.args` **error** by default; opt into
   `den-wins` / `class-wins`.
-- Class modules naming a **descendant** entity kind are promoted to parametric and fan out
-  class-locally at the including scope.
+- Class modules naming a **descendant** entity kind fan out **class-locally** at the including
+  scope, once per instance of that kind. Only the module that needs the descendant fans
+  (v0.20.0, #761): the aspect's includes/provides/static content stay once, a host with no users
+  keeps them, and `user ? null` is not fanned.
+- A class key defined more than once where one definition needs the descendant is emitted per
+  definition — at the fanning scope and again at the kind's own scope.
 - Prefer **named** aspects over inline anonymous functions in `includes` — better traces, and they
   show up in diagrams.
 
@@ -1467,8 +1699,42 @@ host ──host-to-hm-users──> home-manager users
   `imports = [ den.lib.strict ]` spelling still works but warns.
 - Kind inheritance is `den.schema.<kind>.inherits = [ … ]`; importing a kind value in `imports`
   still works but warns.
+- `den.schema.<kind>.admits` and `.policyEnforcement` are typed receiver controls (also on an
+  entity's own aspect). `den.schema.<kind>.isolated` is deprecated and warns.
+- gen-merge refuses an option **declared twice where both declarations carry `description`**
+  (same rule as nixpkgs). Declare it once, or drop one `description`; a silent fold is no longer
+  the failure mode.
+- `hm-host` is not a battery-created kind: `den.schema.hm-host.includes = [ … ]` both creates it
+  and feeds it to the `homeManager` battery.
 - Files under `modules/` starting with `_` are skipped by `import-tree`.
 - `den.systems` (not hosts directly) drives the flake→system fan-out.
+
+**Policies / deliveries**
+- `receiver` must name an entity record on the source scope's **ancestor chain** (or the source
+  itself), matched by identity. A non-entity value, or a record from off the chain, is an error; a
+  `//` copy keeps the original's identity.
+- A policy belongs to its **registrant**, not to where it fires. A host-registered
+  `{ host, user, … }` policy firing at a user scope still puts its host-class include on the host,
+  and its `provide`/`route` without `receiver` is aimed there when it targets the host's class (or
+  `os`). A policy registered on the user itself stays in the user without `receiver`.
+- A standalone home binds a `host` it does not sit under — guard user-side deliveries with
+  `host ? class && home == null`, as den's batteries do.
+- `den.lib.policy.include.at` accepts only the instance's **relata** (entities bound in the
+  policy's context); anything else throws. An entity with no class needs `include.atClass`.
+- `admits.default = "deny"` needs `den.batteries.user-aspects` in `admits.allow` when the host
+  uses it, including its transition-default form. Den's built-in channels always land.
+- Excludes match by **origin**: an aspect exclude removes the policies it carries; a policy
+  exclude removes exactly that record, by value. A constructor called twice builds two records, so
+  the exclude removes nothing (den warns); bind it once or register it in `den.policies`.
+- `policy.when` / `for` / `strict` wrappers stay reachable by an exclude of the inner record only
+  while unmodified — any `//` makes it a different record.
+- `den.aspects.<host>.excludes` reaches the host **and its users**, like
+  `den.hosts.<sys>.<host>.excludes`. `excludes` inside `provides.<user>` / `provides.to-users`
+  throws.
+- `policyEnforcement = "strict"` means only a policy's registrant may exclude it; a policy
+  registered on both sides (`den.default`) stays excludable from either side.
+- A `forward` written as aspect content (outside a policy include), or built by a function at walk
+  time, is not checked by `admits`.
 
 **Pipes / quirks**
 - Quirk names must not collide with `den.classes` names (asserted at eval).
@@ -1485,7 +1751,8 @@ host ──host-to-hm-users──> home-manager users
 - `meta` is freeform: a stale `meta.provider` is silently absorbed. `meta.adapter` no longer
   exists (`meta.handleWith` replaced it). `meta.aspect-chain`: `null` ≠ `[]` (`null` = unset,
   `[]` = root).
-- `excludes` are authoritative — a parent's exclude cannot be overridden by a child's include.
+- Exclude matching, wrappers, constructor-built records and the host-aspect reach: see
+  **Policies / deliveries** above.
 - Host-scope `{ user, ... }` aspects do not deliver `homeManager` content to users; route via
   `provides.to-users`, a policy, or the `host-aspects` battery.
 - Reserved keys (`settings`) are **not merged** across modules — last definition wins silently.
@@ -1522,14 +1789,24 @@ just repl               # upstream Justfile: nix repl --override-input den . ./t
   }'
   ```
 - **Policy inspection**: `den.lib.policyInspect.inspect { kind = "host"; context = { host = …; }; }`
+- **Reception / migration state**: `den.migrations` is a flake-level option (this repo exports the
+  whole den config as `flake.den`), so `nix eval --json .#den.migrations` shows
+  `user-host-content.acknowledged`. The transition warning names every entry (nested entity +
+  aspect) that arrives only through `user-aspects` / `mutual-provider`, one message per host and
+  class. In a traced context, `den.lib.acceptance.isAcceptanceKey` separates the published
+  acceptance keys from real policy args.
 - **Trace context**: `den.aspects.laptop.includes = [ ({ host, ... }@ctx: builtins.trace ctx { … }) ];`
   (`builtins.break ctx` to drop into a debugger)
 - **Manual resolve**:
   ```nix
   module = den.lib.aspects.resolve "nixos" den.aspects.laptop   # internal
+  module = den.lib.aspects.resolveImports "homeManager"        # internal, static (no instantiate)
+    (den.lib.resolveEntity "user" { inherit host user; })
   module = den.hosts.x86_64-linux.igloo.mainModule             # supported
   cfg = (lib.nixosSystem { modules = [ module ]; }).config
   ```
+  `resolveImports` keeps `policy.spawn` alive, so `host-aspects` still projects through it; a
+  user root gets its host seeded as parent when `host` is in the context.
 - **Diagrams**:
   ```nix
   diagram = inputs.den-diagram.lib;
@@ -1542,7 +1819,11 @@ just repl               # upstream Justfile: nix repl --override-input den . ./t
   ```
 - Common symptoms: duplicate list entries (parametric `den.default.includes`), missing attribute
   (context lacks the expected param — trace keys), wrong class (Darwin), module not found (`_`
-  prefix or outside `modules/`), config "not applying" (check scope delivery first — §4).
+  prefix or outside `modules/`), config "not applying" (check scope delivery first — §4),
+  a user's `nixos` config missing on the host (it stayed with the user — `user-aspects`,
+  `receiver = host`, or the acknowledgement flag), a delivery refused (receiver's `admits`), an
+  exclude that removed nothing (constructor-built record, wrapper modified with `//`, or an
+  origin that never registered).
 
 Templates to start from: `minimal`, `default`, `noflake`, `nvf-standalone`, `example`,
 `microvm`, `flake-parts-modules`, `bogus`, `ci`. Demos (repo-local, `path:../..`): `fleet-demo`,
@@ -1553,9 +1834,12 @@ https://den.denful.dev/tutorials/overview/.
 
 ## 14. Doc index (URLs)
 
-Verified live against https://den.denful.dev on 2026-10-11 — all of these return 200.
+Every slug below corresponds to a file under `docs/src/content/docs/` at **v0.20.0**
+(`9bdfbc2`, checked 2026-11-16). CI probe cells the docs cite live under
+`templates/ci/modules/public/c1-aspects-schema` … `c5-kernel-gaps`. The live site tracks `main`, so
+a slug may move after this release.
 
-**Start**: `/overview/` · `/motivation/` · `/guides/from-zero-to-den/` ·
+**Start**: `/overview/` · `/motivation/` · `/whats-changed/` · `/guides/from-zero-to-den/` ·
 `/guides/from-flake-to-den/` · `/guides/migrate/` · `/explanation/coming-from/` · `/future/`
 
 **Understand**: `/explanation/core-principles/` · `/explanation/entities/` ·
@@ -1564,7 +1848,8 @@ Verified live against https://den.denful.dev on 2026-10-11 — all of these retu
 `/explanation/policy-activation/` · `/explanation/quirks-and-pipes/` · `/explanation/fleet/` ·
 `/explanation/context-pipeline/` · `/explanation/scope-partitioning/` ·
 `/explanation/effects/` · `/explanation/diagrams/` · `/explanation/library-vs-framework/` ·
-`/explanation/where-config-lands/` · `/explanation/choosing-a-mechanism/`
+`/explanation/where-config-lands/` · `/explanation/crossing-scopes/` ·
+`/explanation/receiving-content/` · `/explanation/choosing-a-mechanism/`
 
 **Build**: `/guides/declare-hosts/` · `/guides/configure-aspects/` · `/guides/home-manager/` ·
 `/guides/standalone-home-manager/` · `/guides/mutual/` · `/guides/quirks/` ·
