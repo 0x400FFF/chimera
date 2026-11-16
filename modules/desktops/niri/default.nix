@@ -96,7 +96,9 @@
               mouse = {
                 accel-speed = -0.600000;
               };
-              focus-follows-mouse = [];
+              focus-follows-mouse._props = {
+                max-scroll-amount = "20%";
+              };
             };
 
             screenshot-path = "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png";
