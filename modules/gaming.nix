@@ -45,17 +45,8 @@
       };
     };
 
-    roblox.nixos = {
-      imports = [inputs.quadra.nixosModules.default];
-      programs.quadrahq = {
-        enable = true;
-        runtime = "ciderdarling"; # Or "regular" or "rosemary"
-        withStudio = false; # Also include Wine for Roblox Studio
-      };
-      xdg.mime.defaultApplications = {
-        "x-scheme-handler/roblox" = "org.quadrahq.Quadra.URI.desktop";
-        "x-scheme-handler/roblox-player" = "org.quadrahq.Quadra.URI.desktop";
-      };
+    roblox.homeManager = {
+      home.packages = [inputs.ginrose.packages.x86_64-linux.ginrose];
     };
 
     # OpenTabletDriver needs write access to input devices
