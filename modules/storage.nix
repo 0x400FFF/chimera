@@ -11,7 +11,7 @@
       remotes.copyparty = {
         config = {
           type = "sftp";
-          host = "copyparty.chimera.moe";
+          host = "192.168.1.21";
           port = 3922;
           user = "admin";
           known_hosts_file = "${config.home.homeDirectory}/.ssh/known_hosts";
