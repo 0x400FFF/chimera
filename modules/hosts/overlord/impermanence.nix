@@ -18,6 +18,12 @@
           "/var/log"
           "/var/lib/systemd/pstore"
           {
+            directory = "/var/lib/noctalia-greeter";
+            mode = "0750";
+            user = "greeter";
+            group = "greeter";
+          }
+          {
             directory = "/var/lib/tailscale";
             mode = "0700";
           }
@@ -71,6 +77,12 @@
               mode = "0700";
             }
             {
+              # crane IFDs (e.g. ginrose -> rosemary -> microlift/wasmtime) clone
+              # large git repos during eval; keep them off the tmpfs /home.
+              directory = ".cache/nix";
+              mode = "0700";
+            }
+            {
               directory = "share";
               mode = "0700";
             }
@@ -78,6 +90,7 @@
             ".config"
             ".local/bin"
             ".mozilla"
+            ".librewolf"
             ".var"
             ".dskmatewine"
 

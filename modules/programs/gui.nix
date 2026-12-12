@@ -7,7 +7,7 @@
   chimera.apps.gui = {
     includes = [
       # <chimera/browser/firefox>
-      <chimera/browser/helium>
+      <chimera/browser/librewolf>
     ];
     homeManager = {pkgs, ...}: {
       home.packages = with pkgs; [

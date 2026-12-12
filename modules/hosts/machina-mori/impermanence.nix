@@ -26,7 +26,7 @@
           ".config/carapace"
           ".config/kitty"
           ".config/mozilla"
-          ".config/net.imput.helium"
+          ".librewolf"
           ".config/nuclei"
           ".config/nvim"
           ".config/uncover"

@@ -12,8 +12,6 @@
         <chimera/herdr>
         <chimera/networking>
         <chimera/theming>
-        # nixos half; HM half arrives via the workstation-user role
-        <chimera/browser/helium/base>
       ];
     };
 
@@ -31,7 +29,6 @@
       includes = [
         # nixos halves; HM halves arrive via the pentest-user role
         <chimera/pwn>
-        <chimera/browser/helium/pentest>
         <chimera/workstation>
         <chimera/virt/headless>
         <chimera/virt/ephemeral-store>
@@ -74,7 +71,7 @@
         <chimera/flatpak>
         <chimera/xdg>
 
-        # <chimera/gaming/max>
+        <chimera/gaming/max>
         <chimera/gaming/roblox>
 
         <chimera/dev/base>
@@ -99,8 +96,7 @@
 
         <chimera/apps/coreutils/slim>
         # <chimera/browser/pentest>
-        # HM half of pentest-helium; its nixos half comes via the vm host role
-        <chimera/browser/helium/pentest>
+        <chimera/browser/librewolf/pentest>
         <chimera/dev/base>
         <chimera/herdr/base>
         <chimera/nvf/minimal>
