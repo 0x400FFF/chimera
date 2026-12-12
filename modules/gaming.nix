@@ -20,7 +20,7 @@
           steam = {
             enable = true;
             extraCompatPackages = with pkgs; [
-              (inputs.dw-proton.packages.${system}.dw-proton)
+              # (inputs.dw-proton.packages.${system}.dw-proton)
               proton-ge-bin
               steamtinkerlaunch
             ];
@@ -38,11 +38,11 @@
           };
         };
       };
-      homeManager = {pkgs, ...}: let
-        inherit (pkgs.stdenv.hostPlatform) system;
-      in {
-        home.file.".local/share/Steam/compatibilitytools.d/DW-Proton".source = inputs.dw-proton.packages.${system}.dw-proton.steamcompattool;
-      };
+      # homeManager = {pkgs, ...}: let
+      #   inherit (pkgs.stdenv.hostPlatform) system;
+      # in {
+      #   home.file.".local/share/Steam/compatibilitytools.d/DW-Proton".source = inputs.dw-proton.packages.${system}.dw-proton.steamcompattool;
+      # };
     };
 
     roblox.homeManager = {
