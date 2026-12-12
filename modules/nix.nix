@@ -1,8 +1,11 @@
 {inputs, ...}: {
   den.default = {
-    nixos = {
+    nixos = {pkgs, ...}: {
       nixpkgs.config.allowUnfree = true;
-      programs.nix-ld.enable = true;
+      programs.nix-ld = {
+        enable = true;
+        libraries = [pkgs.libxkbcommon];
+      };
       nix = {
         optimise.automatic = false;
         registry.nixpkgs.flake = inputs.nixpkgs;
