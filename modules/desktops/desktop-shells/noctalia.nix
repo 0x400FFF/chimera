@@ -31,7 +31,10 @@
           systemd.enable = true;
         };
 
-        services.displayManager.noctalia-greeter.enable = true;
+        services.displayManager.noctalia-greeter = {
+          enable = true;
+          passwordless-sync-users = ["oxce5"];
+        };
       };
 
       homeManager = {pkgs, ...}: let
