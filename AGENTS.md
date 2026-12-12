@@ -68,6 +68,17 @@ All builds happen on the **host** (`overlord`); the VM only receives the built s
   `nix build .#nixosConfigurations.<host>.config.system.build.toplevel --dry-run` → "N paths will be
   fetched" vs "N derivations will be built". To find *why* something builds from source:
   `nix path-info --store https://cache.nixos.org <store-path>` (exit 0 = substitutable).
+- **Eval-time IFD clone (ginrose/wasmtime).** `modules/gaming.nix` includes
+  `inputs.ginrose.packages.x86_64-linux.ginrose` via the `roblox` aspect (`workstation-user` →
+  oxce5). ginrose → rosemary → crane `vendorCargoDeps` → `builtins.fetchGit` of
+  `https://github.com/microlift/wasmtime` — a **333 MB / 281k-object** full clone that runs
+  *during evaluation* (crane `downloadCargoPackageFromGit.nix` passes `allRefs`, no `-shallow`),
+  not at build time. It is **not** a flake input, so it is absent from `flake.lock` and not
+  cached like inputs; its checkout lands in `~/.cache/nix/gitv3`. On `overlord` `/home` is tmpfs
+  and `~/.cache` is otherwise *not* persisted, so the clone was **re-downloaded after every
+  reboot** (first eval per boot ~15–20 min at ~250–500 KB/s). Fixed by persisting
+  `.cache/nix` (gitv3 + tarball + fetcher sqlite) in `modules/hosts/overlord/impermanence.nix`.
+  `machina-mori` (rei/`pentest-user`) has no `gaming/roblox` and is unaffected.
 
 ## Wiring
 
@@ -173,7 +184,32 @@ in-repo, and §12 is a dense list worth skimming in full.
   `inputs.chimera-pkgs` into a `pkgs`-taking function).
 - An aspect must be a static attrset for `den.reservedKeys`/`settings` to be discoverable.
 
-## helium (`modules/programs/browsers/helium.nix`)
+## librewolf (`modules/programs/browsers/librewolf.nix`)
+
+Pure home-manager `programs.librewolf` (nixpkgs `librewolf`, not `librewolf-bin`; user's "LibreFox"
+= LibreWolf). `browser.librewolf` (apps/gui, overlord) / `browser.librewolf.pentest`
+(pentest-user, machina-mori); pentest adds Wappalyzer + FoxyProxy. Three profiles — **Main**
+(default), **Art**, **School**. Base hardened policy list + `ExtensionSettings` (`*` blocked,
+force-install uBlock/NoScript/ProtonVPN/ProtonPass, +pentest pair). No `mkForce`.
+
+- **Main & Art**: full anti-fingerprinting `antiFingerprinting` (RFP + letterboxing, ETP, total
+  cookie protection `network.cookie.cookieBehavior=5`, no WebRTC, referer minimization, no
+  prefetch, no window move/resize…).
+- **School**: `screenShield`, **not** full RFP — hide a second monitor only. Firefox can't report
+  `screen.isExtended`/`getScreenDetails`, and `privacy.fingerprintingProtection=true` +
+  `…overrides=-AllTargets,+ScreenRect,+ScreenAvailRect,+WindowScreenXY,+WindowInnerScreenXY,+WindowOuterSize,+ScreenPixelDepth,+CSSDeviceSize,+ScreenOrientation`
+  + `dom.disable_window_move_resize=true` spoof only screen-side signals (lighter FPP; RFP would
+  win if both on, so School uses FPP alone).
+- **pentest-user `maxHardening`** on all 3 profiles: RFP+letterboxing+ETP(+email/crypto/fingerprint/social)
+  +TP, `network.cookie.cookieBehavior=5`, `webgl.disabled`, `dom.webgpu.enabled=false`,
+  no WebRTC, no clipboard events, `pdfjs.disabled`, TLS≥1.2+OCSP, clear-on-shutdown, pinned
+  no-auto-update extensions. **Not** `dom.security.https_only_mode`/mixed-content upgrades —
+  plain-http pentest targets + FoxyProxy interception would break.
+
+## helium (`modules/programs/browsers/helium.nix`) — currently unwired
+
+Browser is now LibreWolf (`modules/programs/browsers/librewolf.nix`, `browser.librewolf` +
+`browser.librewolf.pentest`, pure home-manager); helium is kept but no longer included anywhere.
 
 Split in two halves because **Chromium on Linux reads policy machine-wide only**:
 `/etc/chromium/policies/{managed,recommended}`. A policy file under `~/.config/<browser>/policies`
@@ -245,12 +281,13 @@ Sliver client config, `.msf4`, nuclei templates, herdr and `/workspace`; `overlo
 user's `Projects`, `Documents`, `Blender`, etc. If you add a tool that keeps state, add it there or
 lose it on reboot.
 
-On `overlord`, `~/.cache` is **not** persisted — only `.cache/rclone` is on the allowlist, and the
-`.cache/cliphist` entry is broken by a literal `~` (it persists
-`/persist/home/oxce5/~/.cache/cliphist`, not `.cache/cliphist`). The Blender wrapper in
-`modules/programs/gui.nix` points `BLENDER_USER_CACHE`, `BLENDER_USER_SCRIPTS`, `TMPDIR` and
-`XDG_CACHE_HOME` at `/persist/{blender-cache,blender-scripts,tmp,cache}` for exactly that reason;
-other apps' caches live in the 8 G tmpfs `/home` while running and vanish on reboot.
+On `overlord`, `~/.cache` is **not** persisted — only `.cache/rclone`, `.cache/cliphist` (broken by a
+literal `~`: it persists `/persist/home/oxce5/~/.cache/cliphist`, not `.cache/cliphist`), and
+`.cache/nix` (the git/tarball/fetcher caches — see the ginrose/wasmtime IFD note under *Builds*)
+are on the allowlist. The Blender wrapper in `modules/programs/gui.nix` points `BLENDER_USER_CACHE`,
+`BLENDER_USER_SCRIPTS`, `TMPDIR` and `XDG_CACHE_HOME` at `/persist/{blender-cache,blender-scripts,tmp,cache}`
+for exactly that reason; other apps' caches live in the 8 G tmpfs `/home` while running and vanish on
+reboot.
 
 ## VM-specific conventions
 
@@ -290,11 +327,11 @@ other apps' caches live in the 8 G tmpfs `/home` while running and vanish on reb
 - `modules/desktops/niri/binds.nix` groups one navigation action per direction and binds every key
   spelling of that direction under the same prefix (arrows + hjkl). Monitor focus only spells the
   horizontal directions with arrows; hjkl still covers all four.
-- **Mod+B is owned by the browser aspect, not by `binds.nix`.** `browser.firefox.base` sets it
-  `mkDefault "firefox"`, `browser.firefox.pentest` `mkForce`s `"firefox-esr"`, `browser.helium.base`
-  sets `"helium"`. `browser.firefox.pentest` is currently commented out of `pentest-user`, and `gui`
-  includes helium, so `"helium"` wins on both hosts; firefox-esr would win if that include were
-  re-enabled.
+- **Mod+B is owned by the browser aspect, not by `binds.nix`.** `browser.librewolf.base` sets
+  `spawn = "librewolf"`; `browser.librewolf` (via `apps.gui`) and `browser.librewolf.pentest`
+  (pentest-user) both include base, no `mkForce`. (`browser.firefox.base` still `mkDefault`s
+  `"firefox"` + `browser.firefox.pentest` `mkForce`s `"firefox-esr"`, but neither firefox aspect
+  is currently included; `browser.helium` is unwired.)
 - niri `window-rule._children`: a second window-rule block can only be expressed as a *top-level*
   `_children` singleton. A nested `window-rule._children` inlines into one block and merges all
   matches (observed: cast windows forced to 1300x720); a plain list renders invalid `-` nodes.
