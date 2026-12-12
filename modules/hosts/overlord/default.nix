@@ -42,6 +42,18 @@
     };
 
     services = {
+      earlyoom = {
+        enable = true;
+        freeMemThreshold = 10;
+        freeMemKillThreshold = 5;
+        freeSwapThreshold = 10;
+        freeSwapKillThreshold = 5;
+        extraArgs = [
+          # comm name, so blender is picked before anything else of equal size
+          "--prefer=^blender$"
+        ];
+      };
+
       dnsmasq.settings.server = lib.mkAfter ["192.168.1.1"];
       journald.storage = "persistent";
 
