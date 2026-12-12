@@ -7,7 +7,6 @@
           noice.enable = true;
           noice.setupOpts = {
             presets.inc_rename = true;
-            # fidget owns LSP progress, keep noice from overlaying it
             lsp.progress.enabled = false;
             cmdline.view = "cmdline_popup";
             messages.view = "notify";
