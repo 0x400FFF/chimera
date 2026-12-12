@@ -10,8 +10,6 @@
         package = pkgs.vimPlugins.tiny-glimmer-nvim;
         event = ["TextYankPost"];
         setupModule = "tiny-glimmer";
-        # Ported verbatim from ~/.config/nvim/lua/plugins/ui/tiny-glimmer.lua.
-        # All plain data (the custom animation example is commented out).
         setupOpts = {
           disable_warnings = true;
           autoreload = false;
