@@ -9,7 +9,7 @@
       includes = [
         <chimera/boot>
         <chimera/dev>
-        <chimera/tuios>
+        <chimera/multiplexer>
         <chimera/networking>
         <chimera/theming>
       ];
@@ -78,7 +78,7 @@
         <chimera/dev/min>
         <chimera/dev/ai>
         <chimera/dev/ai/mcp>
-        <chimera/tuios/base>
+        <chimera/multiplexer/base>
         <chimera/nvf/full>
         <chimera/apps/coreutils/desktop>
         <chimera/apps/gui>
@@ -98,7 +98,7 @@
         # <chimera/browser/pentest>
         <chimera/browser/librewolf/pentest>
         <chimera/dev/base>
-        <chimera/tuios/base>
+        <chimera/multiplexer/base>
         <chimera/nvf/minimal>
         <chimera/pwn>
         # only for its homeManager half; host-role HM content is inert
@@ -125,7 +125,7 @@
     ];
 
     machina-mori.provides.to-users = {user, ...}: {
-      includes = [<chimera/tuios/machina-mori>];
+      includes = [<chimera/multiplexer/machina-mori>];
     };
 
     oxce5.includes = [
