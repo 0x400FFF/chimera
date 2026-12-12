@@ -230,28 +230,28 @@
 
             # window navigation (no split management; Herdr handles multiplexing)
             {
-              key = "<C-h>";
+              key = "<leader>wh";
               mode = "n";
               silent = true;
               action = "<C-w>h";
               desc = "Go to Left Window";
             }
             {
-              key = "<C-j>";
+              key = "<leader>wj";
               mode = "n";
               silent = true;
               action = "<C-w>j";
               desc = "Go to Lower Window";
             }
             {
-              key = "<C-k>";
+              key = "<leader>wk";
               mode = "n";
               silent = true;
               action = "<C-w>k";
               desc = "Go to Upper Window";
             }
             {
-              key = "<C-l>";
+              key = "<leader>wl";
               mode = "n";
               silent = true;
               action = "<C-w>l";

@@ -44,6 +44,11 @@
               mode = ["n" "v"];
             }
             {
+              "@1" = "<leader>m";
+              group = "multicursor";
+              mode = ["n"];
+            }
+            {
               "@1" = "<leader>q";
               group = "quit/session";
               mode = ["n" "v"];
@@ -62,6 +67,11 @@
               "@1" = "<leader>u";
               group = "ui";
               mode = ["n" "v"];
+            }
+            {
+              "@1" = "<leader>w";
+              group = "window";
+              mode = ["n"];
             }
             {
               "@1" = "<leader>x";

@@ -1,18 +1,11 @@
 # chimera.nvf.multicursor — native Neovim 0.13 multicursor binds.
 # The pinned nightly ships Q/zq/q=/gQ/[C/]C/g<C-a> natively; these leader
-# binds mirror them and add a clear key, because <C-l> is taken by window nav.
+# binds mirror them and add a discoverable clear key. Window nav moved to
+# <leader>w, so the native <C-l> clear works as well.
 {...}: {
   chimera.nvf.multicursor = {
     homeManager = {...}: {
       programs.nvf.settings.vim = {
-        binds.whichKey.setupOpts.spec = [
-          {
-            "@1" = "<leader>m";
-            group = "multicursor";
-            mode = ["n"];
-          }
-        ];
-
         keymaps = [
           {
             key = "<leader>mm";
