@@ -4,14 +4,30 @@
   ...
 }: {
   chimera.multiplexer = {
-    base.homeManager = {pkgs, ...}: {
+    base.homeManager = {
+      pkgs,
+      lib,
+      ...
+    }: {
       home.packages = with pkgs; [tuios];
 
-      # TODO: add a pre=configured tuios config
+      systemd.user.services.tuios-daemon = {
+        Unit.Description = "TUIOS daemon";
+        Service = {
+          Type = "simple";
+          ExecStart = "${lib.getExe pkgs.tuios} daemon --service";
+          WorkingDirectory = "%h";
+          UnsetEnvironment = ["DISPLAY" "WAYLAND_DISPLAY" "XAUTHORITY"];
+          KillMode = "process";
+          Restart = "on-failure";
+          RestartSec = "2s";
+        };
+        Install.WantedBy = ["default.target"];
+      };
     };
 
     machina-mori = {
-      includes = [chimera.herdr.base];
+      includes = [chimera.multiplexer.base];
     };
   };
 }
