@@ -45,10 +45,6 @@
       # };
     };
 
-    roblox.homeManager = {
-      home.packages = [inputs.ginrose.packages.x86_64-linux.ginrose];
-    };
-
     # OpenTabletDriver needs write access to input devices
     tablet.nixos = {
       boot.kernelModules = ["uinput"];
