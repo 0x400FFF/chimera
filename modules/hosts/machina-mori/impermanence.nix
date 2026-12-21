@@ -31,6 +31,7 @@
           ".config/nvim"
           ".config/uncover"
           ".config/vicinae"
+          ".config/tuios"
           ".local/share/atuin"
           ".local/share/fish"
           ".local/share/nvim"
