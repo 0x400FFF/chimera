@@ -12,32 +12,28 @@
     # would show a different list than about:profiles.
     "browser.profiles.enabled" = false;
 
-    # --- aggressive RAM throttle ---
+    # --- moderate RAM limits ---
     # in-memory page cache cap, in KB
-    "browser.cache.memory.capacity" = 65536;
-    # shallow back/forward history + no page-snapshot cache
-    "browser.sessionhistory.max_entries" = 10;
-    "browser.sessionhistory.max_total_viewers" = 0;
-    # minimal undo/crash-restore tab state
-    "browser.sessionstore.max_tabs_undo" = 3;
-    "browser.sessionstore.max_concurrent_tabs" = 1;
-    # no startup preload; restore tabs on demand
-    "browser.sessionstore.preload" = false;
+    "browser.cache.memory.capacity" = 262144;
+    # keep a usable back/forward history and page-snapshot cache
+    "browser.sessionhistory.max_entries" = 25;
+    "browser.sessionhistory.max_total_viewers" = 4;
+    # restore tab state without aggressively pruning undo/restore entries
+    "browser.sessionstore.max_tabs_undo" = 10;
+    "browser.sessionstore.max_concurrent_tabs" = 3;
+    "browser.sessionstore.preload" = true;
     "browser.sessionstore.restore_on_demand" = true;
-    # force major GC earlier, in MB of JS heap
-    "javascript.options.mem.high_water_mark" = 64;
-    # fewer content processes = less per-process overhead
-    "dom.ipc.processCount" = 4;
+    # let GC run at the stock threshold, in MB of JS heap
+    "javascript.options.mem.high_water_mark" = 128;
+    # keep the default content-process count
+    "dom.ipc.processCount" = 8;
 
-    # --- aggressive tab unloading ---
+    # --- tab unloading ---
     # built-in unloader: discards least-recently-used tabs (never media/PiP/
     # WebRTC, pinned deprioritized) when the memory-pressure detector fires
     "browser.tabs.unloadOnLowMemory" = true;
-    # commit space never at 100% => detector fires constantly instead of only
-    # when RAM is actually exhausted
-    "browser.low_commit_space_threshold_percent" = 100;
-    # gate on how long a tab sat idle; default 10 min, we use 1 min
-    "browser.tabs.min_inactive_duration_before_unload" = 60000;
+    # wait the stock 10 min of inactivity before unloading
+    "browser.tabs.min_inactive_duration_before_unload" = 600000;
   };
 
   # full anti-fingerprinting: Main, Art, Pentest
@@ -90,6 +86,10 @@
       # -AllTargets first: keep FPP's default set OFF, enable only screen targets
       "privacy.fingerprintingProtection.overrides" = "-AllTargets,+ScreenRect,+ScreenAvailRect,+WindowScreenXY,+WindowInnerScreenXY,+WindowOuterSize,+ScreenPixelDepth,+CSSDeviceSize,+ScreenOrientation";
       "dom.disable_window_move_resize" = true;
+      # auto-enable profile-installed extensions (Firenvim)
+      "extensions.autoDisableScopes" = 0;
+      # Firenvim connects to Neovim over ws://127.0.0.1; LNA blocks it on LibreWolf 154+
+      "network.lna.websocket.enabled" = false;
     };
 
   # Pentest: secure, but must not get in the way of engagement work.
@@ -123,8 +123,38 @@ in {
     homeManager = {
       config,
       lib,
+      pkgs,
       ...
-    }: {
+    }: let
+      # native messaging host that launches the nvf-built Neovim for the browser extension
+      firenvimHost = pkgs.runCommand "firenvim-native-host" {} ''
+        mkdir -p $out/bin $out/lib/mozilla/native-messaging-hosts
+        cat > $out/lib/mozilla/native-messaging-hosts/firenvim.json <<EOF
+        {
+          "name": "firenvim",
+          "description": "Turn your browser into a Neovim GUI.",
+          "path": "$out/bin/firenvim",
+          "type": "stdio",
+          "allowed_extensions": ["firenvim@lacamb.re"]
+        }
+        EOF
+        cat > $out/bin/firenvim <<'FIRENVIM'
+        #!${pkgs.runtimeShell}
+        set -e
+        runtime_dir="''${XDG_RUNTIME_DIR:-/tmp}/firenvim"
+        mkdir -p "$runtime_dir"
+        cd "$runtime_dir"
+        unset NVIM_LISTEN_ADDRESS
+        if [ -n "$VIM" ] && [ ! -d "$VIM" ]; then unset VIM; fi
+        if [ -n "$VIMRUNTIME" ] && [ ! -d "$VIMRUNTIME" ]; then unset VIMRUNTIME; fi
+        exec ${config.programs.nvf.finalPackage}/bin/nvim --headless \
+          --cmd "let g:firenvim_config={'globalSettings':{},'localSettings':{'.*':{}}}|let g:firenvim_i=[]|let g:firenvim_o=[]|let g:Firenvim_oi={i,d,e->add(g:firenvim_i,d)}|let g:Firenvim_oo={t->[chansend(2,t)]+add(g:firenvim_o,t)}|let g:firenvim_c=stdioopen({'on_stdin':{i,d,e->g:Firenvim_oi(i,d,e)},'on_print':{t->g:Firenvim_oo(t)}})" \
+          --cmd "let g:started_by_firenvim = v:true" \
+          -c "call firenvim#run()"
+        FIRENVIM
+        chmod +x $out/bin/firenvim
+      '';
+    in {
       # Mod+B is owned here, not by binds.nix
       wayland.windowManager.niri.settings.binds = {
         "Mod+B" = {
@@ -135,16 +165,17 @@ in {
 
       # one Vicinae entry per profile that exists, generated from the profile
       # list. --no-remote lets profiles run side by side.
-      xdg.desktopEntries = lib.mapAttrs' (name: _:
-        lib.nameValuePair "librewolf-${lib.toLower name}" {
-          name = "LibreWolf (${name})";
-          genericName = "Web Browser";
-          exec = "librewolf -P ${name} --no-remote %U";
-          icon = "librewolf";
-          terminal = false;
-          categories = ["Network" "WebBrowser"];
-        })
-      config.programs.librewolf.profiles;
+      xdg.desktopEntries =
+        lib.mapAttrs' (name: _:
+          lib.nameValuePair "librewolf-${lib.toLower name}" {
+            name = "LibreWolf (${name})";
+            genericName = "Web Browser";
+            exec = "librewolf -P ${name} --no-remote %U";
+            icon = "librewolf";
+            terminal = false;
+            categories = ["Network" "WebBrowser"];
+          })
+        config.programs.librewolf.profiles;
 
       programs.librewolf = {
         enable = true;
@@ -152,6 +183,8 @@ in {
 
         # pin one profile root; HM writes profiles.ini + profiles here
         configPath = ".librewolf";
+
+        nativeMessagingHosts = [firenvimHost];
 
         languagePacks = ["en-US"];
 
@@ -197,6 +230,8 @@ in {
             "{f1ec051a-61c9-4613-a6bc-17253b7b3bf3}" = mkExtension "teto";
             "addon@darkreader.org" = mkExtension "darkreader";
             "{a6c4a591-f1b2-4f03-b3ff-767e5bedf4e7}" = mkExtension "user-agent-string-switcher";
+            # only installed in the School profile; allowed so the catch-all doesn't block it
+            "firenvim@lacamb.re".installation_mode = "allowed";
           };
         };
       };
@@ -207,7 +242,21 @@ in {
   chimera.browser.librewolf = {
     includes = [chimera.browser.librewolf.base];
 
-    homeManager = {...}: {
+    homeManager = {pkgs, ...}: let
+      # AMO XPI as a profile-installable package, keyed by its Gecko addon id
+      firenvim =
+        pkgs.runCommand "firenvim-xpi" {
+          src = pkgs.fetchurl {
+            url = "https://addons.mozilla.org/firefox/downloads/latest/firenvim/latest.xpi";
+            hash = "sha256-8xVYg8mi0i7HPqi3RiSWktGX6b/2BWc9WdcN3CDB7Lc=";
+          };
+        } ''
+          install -Dm644 "$src" "$out/share/mozilla/extensions/{ec8030f7-c20a-464f-9b0e-13a3a9e97384}/firenvim@lacamb.re.xpi"
+        ''
+        // {
+          addonId = "firenvim@lacamb.re";
+        };
+    in {
       programs.librewolf = {
         policies.Cookies.Allow = [
           # Google (account + services)
@@ -246,6 +295,7 @@ in {
           School = {
             id = 2;
             settings = screenShield;
+            extensions.packages = [firenvim];
           };
         };
       };
