@@ -72,7 +72,6 @@
         <chimera/xdg>
 
         <chimera/gaming/max>
-        <chimera/gaming/roblox>
 
         <chimera/dev/base>
         <chimera/dev/min>
@@ -119,13 +118,17 @@
       <chimera/impermanence/root>
     ];
 
+    overlord.provides.to-users = {user, ...}: {
+      includes = [<chimera/prompt/overlord>];
+    };
+
     machina-mori.includes = [
       <chimera/vm>
       <chimera/virt/guest>
     ];
 
     machina-mori.provides.to-users = {user, ...}: {
-      includes = [<chimera/multiplexer/machina-mori>];
+      includes = [<chimera/multiplexer/machina-mori> <chimera/prompt/rei>];
     };
 
     oxce5.includes = [
