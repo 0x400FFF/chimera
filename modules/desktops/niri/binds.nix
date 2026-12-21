@@ -114,7 +114,7 @@
         # === Application Launchers ===
         "Mod+Return" = {
           _props.hotkey-overlay-title = "Open Terminal (multiplexed)";
-          spawn-sh = "kitty -e herdr";
+          spawn-sh = "kitty -e tuios attach";
         };
         "Mod+T" = {
           _props.hotkey-overlay-title = "Open Terminal";
