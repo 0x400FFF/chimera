@@ -12,7 +12,7 @@
       home.packages = with pkgs; [tuios];
 
       systemd.user.services.tuios-daemon = {
-        Unit.Description = "TUIOS daemon";
+        Unit.Description = "TUIOS daemon (tuios-daemon)";
         Service = {
           Type = "simple";
           ExecStart = "${lib.getExe pkgs.tuios} daemon --service";
@@ -20,7 +20,7 @@
           UnsetEnvironment = ["DISPLAY" "WAYLAND_DISPLAY" "XAUTHORITY"];
           KillMode = "process";
           Restart = "on-failure";
-          RestartSec = "2s";
+          RestartSec = "2";
         };
         Install.WantedBy = ["default.target"];
       };
