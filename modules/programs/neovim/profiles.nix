@@ -11,6 +11,7 @@
       chimera.nvf.treesitter
       chimera.nvf.git
       chimera.nvf.multicursor
+      chimera.nvf.firenvim
       chimera.nvf.lsp
       chimera.nvf.lsp.light
       chimera.nvf.lint
